@@ -46,6 +46,10 @@
 #include "drivers/ogc/videofilters.h"
 #endif
 
+// raised when the default button mappings change: a settings.xml from before gets the new defaults
+// where it still has the old ones (oldDefaultMaps)
+#define CONTROLLER_DEFAULTS_VERSION 1
+
 struct SEmuSettings EmuSettings;
 static gamePalette *palettes = nullptr;
 static int loadedPalettes = 0;
@@ -250,11 +254,11 @@ preparePrefsData ()
 	createXMLSetting("colorize", "Colorize Mono Gameboy", BtoStr(EmuSettings.colorize));
 
 	createXMLSetting("displayFrameRate", "Show Framerate", toStr(EmuSettings.displayFrameRate));
-	createXMLSetting("turboModeEnabled", "Turbo Mode Enabled", BtoStr(EmuSettings.turboModeEnabled));
 	createXMLSetting("offsetMinutesUtc", "Offset from UTC (minutes)", toStr(EmuSettings.offsetMinutesUtc));
 
 	createXMLSection("Controller", "Controller Settings");
 
+	createXMLSetting("controllerDefaults", "Controller Defaults", toStr(CONTROLLER_DEFAULTS_VERSION));
 	createXMLController(btnmap[INPUT_HW_GAMECUBE], "gcpadmapping", "GameCube Pad");
 	createXMLSetting("wiiControls", "Match Wii Game", BtoStr(EmuSettings.wiiControls));
 	createXMLController(btnmap[INPUT_HW_WIIMOTE], "wmpadmapping", "Wiimote");
@@ -380,6 +384,35 @@ static void loadXMLSetting(float * var, const char * name)
  *
  * Load XML elements into variables for a controller mapping
  ***************************************************************************/
+
+static void loadXMLController(uint32_t controller[], const char * name);
+
+// The defaults before the current ones, for the mappings that changed. A settings.xml saved
+// before them (no controllerDefaults) still holds them where nobody changed anything: those
+// get the new defaults; a mapping changed by hand is kept as it is.
+static const struct OldDefaultMap { uint32_t hw; uint32_t map[MAXJP]; } oldDefaultMaps[] = {
+	{ INPUT_HW_CLASSIC, { INPUT_BTN_Y, INPUT_BTN_B, INPUT_BTN_MINUS, INPUT_BTN_PLUS, INPUT_BTN_UP, INPUT_BTN_DOWN, INPUT_BTN_LEFT, INPUT_BTN_RIGHT, INPUT_TRIGGER_L, INPUT_TRIGGER_R } },
+	{ INPUT_HW_NUNCHUK, { INPUT_TRIGGER_L, INPUT_TRIGGER_ZL, INPUT_BTN_MINUS, INPUT_BTN_PLUS, INPUT_BTN_UP, INPUT_BTN_DOWN, INPUT_BTN_LEFT, INPUT_BTN_RIGHT, INPUT_BTN_2, INPUT_BTN_1 } },
+};
+
+// Loads a saved mapping over controller (the current default), unless it is the old default untouched
+static void loadXMLControllerKeepingNewDefault(uint32_t controller[], const char * name, const uint32_t * oldDefault)
+{
+	uint32_t saved[MAXJP];
+	memcpy(saved, controller, sizeof(saved));
+	loadXMLController(saved, name);
+	if(oldDefault && memcmp(saved, oldDefault, sizeof(saved)) == 0)
+		return; // the old default as it was: the new one stays
+	memcpy(controller, saved, sizeof(saved));
+}
+
+static const uint32_t * OldDefaultFor(uint32_t hw)
+{
+	for(const OldDefaultMap & o : oldDefaultMaps)
+		if(o.hw == hw)
+			return o.map;
+	return NULL;
+}
 
 static void loadXMLController(uint32_t controller[], const char * name)
 {
@@ -568,13 +601,21 @@ static bool decodePrefsData ()
 
 	// Controller Settings
 
-	loadXMLController(btnmap[INPUT_HW_GAMECUBE], "gcpadmapping");
+	// Saved button mappings. From before the current defaults (no controllerDefaults), the ones
+	// still at the old defaults get the new ones; mappings changed by hand are kept
+	int controllerDefaults = 0;
+	loadXMLSetting(&controllerDefaults, "controllerDefaults");
 	loadXMLSetting(&EmuSettings.wiiControls, "wiiControls");
-	loadXMLController(btnmap[INPUT_HW_WIIMOTE], "wmpadmapping");
-	loadXMLController(btnmap[INPUT_HW_CLASSIC], "ccpadmapping");
-	loadXMLController(btnmap[INPUT_HW_NUNCHUK], "ncpadmapping");
-	loadXMLController(btnmap[INPUT_HW_WUPC], "wupcpadmapping");
-	loadXMLController(btnmap[INPUT_HW_DRC], "drcpadmapping");
+	{
+		bool migrate = controllerDefaults < CONTROLLER_DEFAULTS_VERSION;
+		static const struct { uint32_t hw; const char * name; } maps[] = {
+			{ INPUT_HW_GAMECUBE, "gcpadmapping" }, { INPUT_HW_WIIMOTE, "wmpadmapping" },
+			{ INPUT_HW_CLASSIC, "ccpadmapping" }, { INPUT_HW_NUNCHUK, "ncpadmapping" },
+			{ INPUT_HW_WUPC, "wupcpadmapping" }, { INPUT_HW_DRC, "drcpadmapping" },
+		};
+		for(const auto & m : maps)
+			loadXMLControllerKeepingNewDefault(btnmap[m.hw], m.name, migrate ? OldDefaultFor(m.hw) : NULL);
+	}
 
 	// Emulation Settings
 
@@ -587,7 +628,6 @@ static bool decodePrefsData ()
 	loadXMLSetting(&EmuSettings.basicPalette, "basicPalette");
 
 	loadXMLSetting(&EmuSettings.displayFrameRate, "displayFrameRate");
-	loadXMLSetting(&EmuSettings.turboModeEnabled, "turboModeEnabled");
 	loadXMLSetting(&EmuSettings.offsetMinutesUtc, "offsetMinutesUtc");
 
 	mxmlDelete(xml);
@@ -790,7 +830,7 @@ void DefaultSettings()
 #endif
 	EmuSettings.displayFrameRate = FRAMERATE_OFF;
 	EmuSettings.gbaFrameSkip = true; // Turn auto-frameskip on for GBA games
-	EmuSettings.turboModeEnabled = true; // Enabled by default
+	EmuSettings.turboModeEnabled = false; // Turbo Mode (fast-forward) is gone
 
 	EmuSettings.wiimoteOrientation = WIIMOTE_ORIENTATION_VERTICAL;
 #ifdef HW_RVL

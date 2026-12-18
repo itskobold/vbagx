@@ -23,6 +23,7 @@
 #include "vba/gba/GBA.h"
 #include "vba/gba/bios.h"
 #include "vba/gba/GBAinline.h"
+#include "gcmenucombo.h"
 
 #define ANALOG_SENSITIVITY 30
 
@@ -81,11 +82,12 @@ void ResetControls(int wiiCtrl)
 	}
 
 	/*** Classic Controller Padmap ***/
+	// B / A on b / a, where Nintendo's own Classic Controller games put them (a DS4: cross / circle)
 	if(wiiCtrl == INPUT_HW_CLASSIC || wiiCtrl == -1)
 	{
 		i=0;
-		btnmap[INPUT_HW_CLASSIC][i++] = INPUT_BTN_Y;
 		btnmap[INPUT_HW_CLASSIC][i++] = INPUT_BTN_B;
+		btnmap[INPUT_HW_CLASSIC][i++] = INPUT_BTN_A;
 		btnmap[INPUT_HW_CLASSIC][i++] = INPUT_BTN_MINUS;
 		btnmap[INPUT_HW_CLASSIC][i++] = INPUT_BTN_PLUS;
 		btnmap[INPUT_HW_CLASSIC][i++] = INPUT_BTN_UP;
@@ -99,17 +101,18 @@ void ResetControls(int wiiCtrl)
 	/*** Nunchuk + Wiimote Padmap ***/
 	if(wiiCtrl == INPUT_HW_NUNCHUK || wiiCtrl == -1)
 	{
+		// B / A on the Remote's B / A, L / R on Z / C
 		i=0;
-		btnmap[INPUT_HW_NUNCHUK][i++] = INPUT_TRIGGER_L;  // C mapped to L
-		btnmap[INPUT_HW_NUNCHUK][i++] = INPUT_TRIGGER_ZL; // Z mapped to ZL
+		btnmap[INPUT_HW_NUNCHUK][i++] = INPUT_BTN_B;
+		btnmap[INPUT_HW_NUNCHUK][i++] = INPUT_BTN_A;
 		btnmap[INPUT_HW_NUNCHUK][i++] = INPUT_BTN_MINUS;
 		btnmap[INPUT_HW_NUNCHUK][i++] = INPUT_BTN_PLUS;
 		btnmap[INPUT_HW_NUNCHUK][i++] = INPUT_BTN_UP;
 		btnmap[INPUT_HW_NUNCHUK][i++] = INPUT_BTN_DOWN;
 		btnmap[INPUT_HW_NUNCHUK][i++] = INPUT_BTN_LEFT;
 		btnmap[INPUT_HW_NUNCHUK][i++] = INPUT_BTN_RIGHT;
-		btnmap[INPUT_HW_NUNCHUK][i++] = INPUT_BTN_2;
-		btnmap[INPUT_HW_NUNCHUK][i++] = INPUT_BTN_1;
+		btnmap[INPUT_HW_NUNCHUK][i++] = INPUT_TRIGGER_ZL; // Nunchuk Z
+		btnmap[INPUT_HW_NUNCHUK][i++] = INPUT_TRIGGER_L;  // Nunchuk C
 	}
 	
 	/*** Wii U Pro Controller Padmap ***/
@@ -295,8 +298,6 @@ uint32_t StandardSideways(unsigned short pad)
 	if (cartridgeType == CARTRIDGE_GBA) {
 		if (wp & INPUT_BTN_A) J |= VBA_BUTTON_R;
 		if (wp & INPUT_BTN_B) J |= VBA_BUTTON_L;
-	} else {
-		if ((wp & INPUT_BTN_B) || (wp & INPUT_BTN_A)) J |= VBA_SPEED;
 	}
 	return J;
 }
@@ -322,7 +323,6 @@ uint32_t StandardClassic(unsigned short pad)
 
 	if (wp & INPUT_BTN_A) J |= VBA_BUTTON_A;
 	if (wp & INPUT_BTN_B) J |= VBA_BUTTON_B;
-	if ((wp & INPUT_BTN_Y) || (wp & INPUT_BTN_X)) J |= VBA_SPEED;
 
 	return J;
 }
@@ -526,6 +526,10 @@ bool WiiControlsOverrideActive()
  * Reads the STATE (not changes) from a controller and reports
  * this STATE (not changes) to VBA
  ****************************************************************************/
+// hold Start + Z on a GameCube pad for the menu; what the game sees of the pad's buttons this frame
+static GcMenuCombo gcMenuCombo[4];
+static uint32_t gcHeld[4];
+
 static uint32_t DecodeJoy(unsigned short pad)
 {
 	if (!controller[pad]) return 0;
@@ -545,14 +549,6 @@ static uint32_t DecodeJoy(unsigned short pad)
 	// Get baseline movement (translates unified Analog Sticks to VBA directions)
 	uint32_t J = StandardMovement(pad);
 
-	// Evaluate Turbo (C-Stick Right / Right Stick Right)
-	if (EmuSettings.turboModeEnabled)
-	{
-		if (data.substickX > 0.55f) {
-			J |= VBA_SPEED;
-		}
-	}
-
 	// Evaluate Standard Buttons
 	for (int i = 0; i < 10; ++i)
 	{
@@ -563,8 +559,9 @@ static uint32_t DecodeJoy(unsigned short pad)
 		{
 			if (!data.hw_connected[hw]) continue;
 			uint32_t mapped_btn = btnmap[hw][i];
+			uint32_t held = hw == INPUT_HW_GAMECUBE ? gcHeld[pad] : data.hw_buttons_h[hw];
 
-			if (data.hw_buttons_h[hw] & mapped_btn) {
+			if (held & mapped_btn) {
 				button_pressed = true;
 				break;
 			}
@@ -578,24 +575,24 @@ static uint32_t DecodeJoy(unsigned short pad)
 	return J;
 }
 
+// The menu: Home (Wii Remote, Classic Controller; PS on a DS4), or Start + Z held for 1 s on a GameCube
+// pad. Nothing else opens it.
 bool isMenuRequested()
 {
+	bool menu = false;
 	for(int i=0; i<4; i++) {
+		gcHeld[i] = 0;
 		if (!controller[i]) continue;
 		const InputPadData& pad = controller[i]->getPadData();
 
-		bool rightStickLeft = (pad.substickX < -0.55f);
-		bool homePressed = (pad.buttons_h & INPUT_BTN_HOME);
-		bool lPlusRPlusStart = (pad.buttons_h & INPUT_TRIGGER_L) &&
-							   (pad.buttons_h & INPUT_TRIGGER_R) &&
-							   (pad.buttons_h & INPUT_BTN_PLUS);
-
-		if (rightStickLeft || lPlusRPlusStart || homePressed)
-		{
-			return true; 
-		}
+		if (pad.buttons_h & INPUT_BTN_HOME)
+			menu = true;
+		if (pad.hw_connected[INPUT_HW_GAMECUBE])
+			gcHeld[i] = gcMenuCombo[i].filter(pad.hw_buttons_h[INPUT_HW_GAMECUBE], INPUT_BTN_PLUS, INPUT_TRIGGER_ZR, &menu);
+		else
+			gcMenuCombo[i].reset();
 	}
-	return false;
+	return menu;
 }
 
 static int GetPlayerChan(int pad)
@@ -620,6 +617,9 @@ uint32_t GetJoy(int pad)
 	int chan = GetPlayerChan(pad);
 
 	uint32_t J = DecodeJoy(chan);
+	// No controller speeds the game up: Turbo Mode is gone, and what the per-game Wii control
+	// schemes press as speed-up never reaches the emulator
+	J &= ~VBA_SPEED;
 	// don't allow up+down or left+right
 	if ((J & 48) == 48)
 		J &= ~16;

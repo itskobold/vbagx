@@ -4002,7 +4002,7 @@ static int MenuSettingsEmulation()
 		optionMap[i] = SET_MONO_COLOR; sprintf(options.name[i++], "Mono Colorization");
 	}
 
-	optionMap[i] = SET_TURBO; sprintf(options.name[i++], "Enable Turbo Mode");
+	// no Turbo Mode (fast-forward): no controller speeds the game up
 	optionMap[i] = SET_FPS;   sprintf(options.name[i++], "Show Framerate");
 	optionMap[i] = SET_UTC;   sprintf(options.name[i++], "Offset from UTC (hours)");
 
