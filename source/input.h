@@ -38,6 +38,8 @@ void systemGameRumble(int RumbleForFrames);
 void systemGameRumbleOnlyFor(int OnlyRumbleForFrames);
 uint32_t GetJoy(int which);
 bool isMenuRequested();
+// A game's mappings from WiiFlow (wfctl.h), for this session: true if it gave any
+bool LoadGameControls(int argc, char *argv[]);
 
 //! The Game Boy Advance buttons the user's Button Mappings make of what a kind of hardware (an INPUT_HW_* value) holds
 uint32_t MappedButtons(int hw, uint32_t held);

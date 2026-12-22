@@ -24,6 +24,7 @@
 #include "vba/gba/bios.h"
 #include "vba/gba/GBAinline.h"
 #include "gcmenucombo.h"
+#include "wfctl_tantric.h"
 
 #define ANALOG_SENSITIVITY 30
 
@@ -164,11 +165,22 @@ void systemGameRumbleOnlyFor(int onlyRumbleForFrames) {
 	if (controller[0]) controller[0]->setGameRumble(onlyRumbleForFrames);
 }
 
+// the GBA's buttons, in vbapadmap's order, by WiiFlow's names (its controls_maps.cpp; a Game Boy
+// game's mappings leave out L and R)
+static const char *const vbaInputs[MAXJP] = {
+	"b", "a", "select", "start", "up", "down", "left", "right", "l", "r" };
+
+bool LoadGameControls(int argc, char *argv[])
+{
+	return GameControlsLoad(argc, argv, vbaInputs, MAXJP);
+}
+
+// (WiiFlow's mapping for this game, if it gave one for the hardware)
 uint32_t MappedButtons(int hw, uint32_t held)
 {
 	uint32_t J = 0;
 	for (int i = 0; i < MAXJP; ++i)
-		if (held & btnmap[hw][i])
+		if (GameControlHeld(held, hw, i, btnmap[hw][i]))
 			J |= vbapadmap[i];
 	return J;
 }
@@ -554,14 +566,14 @@ static uint32_t DecodeJoy(unsigned short pad)
 	{
 		bool button_pressed = false;
 
-		// Check if ANY connected hardware matches the mapping
+		// Check if ANY connected hardware matches the mapping (WiiFlow's mapping for this game,
+		// if it gave one for the hardware)
 		for (uint32_t hw = 0; hw < INPUT_HW_MAX; hw++)
 		{
-			if (!data.hw_connected[hw]) continue;
-			uint32_t mapped_btn = btnmap[hw][i];
-			uint32_t held = hw == INPUT_HW_GAMECUBE ? gcHeld[pad] : data.hw_buttons_h[hw];
+			if (!data.hw_connected[hw] || GameSkipHw(data, hw)) continue;
+			uint32_t held = GameHeld(data, hw, hw == INPUT_HW_GAMECUBE ? gcHeld[pad] : data.hw_buttons_h[hw]);
 
-			if (held & mapped_btn) {
+			if (GameControlHeld(held, hw, i, btnmap[hw][i])) {
 				button_pressed = true;
 				break;
 			}
