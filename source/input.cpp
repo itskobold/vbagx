@@ -24,7 +24,6 @@
 #include "vba/gba/bios.h"
 #include "vba/gba/GBAinline.h"
 #include "gcmenucombo.h"
-#include "wfctl_tantric.h"
 
 #define ANALOG_SENSITIVITY 30
 
@@ -165,22 +164,25 @@ void systemGameRumbleOnlyFor(int onlyRumbleForFrames) {
 	if (controller[0]) controller[0]->setGameRumble(onlyRumbleForFrames);
 }
 
-// the GBA's buttons, in vbapadmap's order, by WiiFlow's names (its controls_maps.cpp; a Game Boy
-// game's mappings leave out L and R)
-static const char *const vbaInputs[MAXJP] = {
-	"b", "a", "select", "start", "up", "down", "left", "right", "l", "r" };
-
-bool LoadGameControls(int argc, char *argv[])
+// A Wii Remote with a Nunchuk is one controller: read the Remote's buttons with the Nunchuk
+// mapping and skip the Remote's own (sideways) mapping while a Nunchuk is plugged in.
+static inline uint32_t HeldWithRemote(const InputPadData& pad, uint32_t hw, uint32_t held)
 {
-	return GameControlsLoad(argc, argv, vbaInputs, MAXJP);
+	if (hw == INPUT_HW_NUNCHUK)
+		held |= pad.hw_buttons_h[INPUT_HW_WIIMOTE];
+	return held;
 }
 
-// (WiiFlow's mapping for this game, if it gave one for the hardware)
+static inline bool SkipSidewaysHw(const InputPadData& pad, uint32_t hw)
+{
+	return hw == INPUT_HW_WIIMOTE && pad.hw_connected[INPUT_HW_NUNCHUK];
+}
+
 uint32_t MappedButtons(int hw, uint32_t held)
 {
 	uint32_t J = 0;
 	for (int i = 0; i < MAXJP; ++i)
-		if (GameControlHeld(held, hw, i, btnmap[hw][i]))
+		if (held & btnmap[hw][i])
 			J |= vbapadmap[i];
 	return J;
 }
@@ -566,14 +568,13 @@ static uint32_t DecodeJoy(unsigned short pad)
 	{
 		bool button_pressed = false;
 
-		// Check if ANY connected hardware matches the mapping (WiiFlow's mapping for this game,
-		// if it gave one for the hardware)
+		// Check if ANY connected hardware matches the mapping
 		for (uint32_t hw = 0; hw < INPUT_HW_MAX; hw++)
 		{
-			if (!data.hw_connected[hw] || GameSkipHw(data, hw)) continue;
-			uint32_t held = GameHeld(data, hw, hw == INPUT_HW_GAMECUBE ? gcHeld[pad] : data.hw_buttons_h[hw]);
+			if (!data.hw_connected[hw] || SkipSidewaysHw(data, hw)) continue;
+			uint32_t held = HeldWithRemote(data, hw, hw == INPUT_HW_GAMECUBE ? gcHeld[pad] : data.hw_buttons_h[hw]);
 
-			if (GameControlHeld(held, hw, i, btnmap[hw][i])) {
+			if (held & btnmap[hw][i]) {
 				button_pressed = true;
 				break;
 			}
