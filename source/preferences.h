@@ -13,6 +13,7 @@
 bool SavePrefs();
 bool SavePrefsAndWait();
 bool LoadPrefs();
+void SetSavesUser(int argc, char *argv[]);
 void CreateMissingDirectories();
 void FixInvalidSettings();
 void DefaultSettings();
